@@ -3646,6 +3646,59 @@ class TestPayuProvider(TestCase):
         self.assertEqual(self.payment.status, PaymentStatus.REJECTED)
         self.assertNotIn("rejection_transaction", json.loads(self.payment.extra_data))
 
+    def _notify_canceled_with_card_response(self, payment_flow, card_response_code):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.transaction_id = "1234"
+        self.payment.save()
+        with patch("requests.get") as mocked_get:
+            get = MagicMock()
+            get.text = json.dumps(
+                {
+                    "transactions": [
+                        {
+                            "paymentFlow": payment_flow,
+                            "card": {
+                                "cardData": {
+                                    "cardResponseCode": card_response_code,
+                                    "cardResponseCodeDesc": f"{card_response_code} - x",
+                                }
+                            },
+                        }
+                    ]
+                }
+            )
+            get.status_code = 200
+            mocked_get.return_value = get
+            ret_val = self._notify_canceled()
+        self.assertEqual(ret_val.content, b"ok")
+        self.assertEqual(self.payment.status, PaymentStatus.REJECTED)
+
+    def test_stored_card_declined_as_dead_invalidates_renew_token(self):
+        """PayU says these declines will never be approved on this card data
+        (closed account, fraud, expired or inactive card, pick-up card) -
+        retrying the stored token only collects scheme retry fees."""
+        for code in ["SAC", "SPF", "132", "ST5", "S54", "S04", "S43", "ST8"]:
+            with self.subTest(code=code):
+                self.payment.renew_token_invalidated = False
+                self._notify_canceled_with_card_response(
+                    "ONE_CLICK_CARD_RECURRING", code
+                )
+                self.assertIs(self.payment.renew_token_invalidated, True)
+
+    def test_stored_card_declined_for_funds_keeps_renew_token(self):
+        """Insufficient funds is worth retrying - 44 % of such renewals
+        recover on a later attempt with the same card."""
+        self._notify_canceled_with_card_response("ONE_CLICK_CARD_RECURRING", "S51")
+        self.assertIs(self.payment.renew_token_invalidated, False)
+
+    def test_new_card_declined_as_dead_keeps_renew_token(self):
+        """A card typed into the widget is not the stored one: its decline
+        says nothing about the token the renewals use."""
+        self._notify_canceled_with_card_response("FIRST_ONE_CLICK_CARD", "S54")
+        self.assertIs(self.payment.renew_token_invalidated, False)
+
     @contextlib.contextmanager
     def _patch_refund(
         self,
