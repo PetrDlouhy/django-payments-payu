@@ -4,6 +4,14 @@ History
 -------
 unreleased
 **********
+* A stored-token charge (``ONE_CLICK_CARD_RECURRING``) that the issuer
+  declines with a card response code meaning the card data must change -
+  ``SAC``, ``SPF``, ``132``, ``ST5``, ``S54``, ``S04``, ``S43``, ``ST8`` -
+  now invalidates the renew token, like ``INVALID_TOKEN``. Renewals retried
+  these cards up to seven times although PayU says they "must not be
+  retried" and card schemes charge excess-retry fees for them; on
+  Blendkit's data 1 % of such cycles recovered on a retry with the same
+  card. Declines of a card typed into the widget keep the stored token.
 * new ``PayuRefundRejectedError(ValueError)``, raised by ``refund()`` when PayU
   answers with a non-SUCCESS status, i.e. it created no refund. It carries
   ``code``, ``status_code``, ``code_literal`` and ``status_desc`` of the

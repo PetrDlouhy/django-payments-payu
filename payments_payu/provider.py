@@ -70,6 +70,26 @@ def is_permanent_token_error(response_status):
     )
 
 
+# Card response codes after which PayU's docs say the card data must change
+# before any approval: SAC/SPF "must not be retried", 132 "issuer will never
+# approve", ST5/S54 need updated card data. S04/S43 (pick-up, stolen card)
+# and ST8 (invalid account) are the schemes' "never retry" category too.
+PERMANENT_CARD_RESPONSE_CODES = frozenset(
+    {"SAC", "SPF", "132", "ST5", "S54", "S04", "S43", "ST8"}
+)
+# The flow of a charge on a stored token; other flows decline a card the
+# buyer has just typed in, which says nothing about the stored one.
+STORED_TOKEN_PAYMENT_FLOW = "ONE_CLICK_CARD_RECURRING"
+
+
+def is_permanent_card_decline(rejection_transaction):
+    """Whether a declined stored-token charge can never succeed on that card."""
+    if rejection_transaction.get("paymentFlow") != STORED_TOKEN_PAYMENT_FLOW:
+        return False
+    card_data = (rejection_transaction.get("card") or {}).get("cardData") or {}
+    return card_data.get("cardResponseCode") in PERMANENT_CARD_RESPONSE_CODES
+
+
 GOOGLE_PAY_ALLOWED_AUTH_METHODS = ["PAN_ONLY", "CRYPTOGRAM_3DS"]
 GOOGLE_PAY_ALLOWED_CARD_NETWORKS = ["MASTERCARD", "VISA"]
 
@@ -1116,27 +1136,10 @@ class PayuProvider(BasicProvider):
             )
             return ""
         if is_permanent_token_error(response_status):
-            # The stored card token is permanently dead (e.g. deactivated at
-            # PayU) - retrying it can never succeed. Drop it so renewal tasks
-            # stop selecting the account and interactive users get a fresh
-            # card widget instead of a guaranteed failure.
-            invalidate = getattr(payment, "invalidate_renew_token", None)
-            if callable(invalidate):
-                invalidate()
-                logger.info(
-                    "Invalidated the renew token of payment %s after %s",
-                    payment.pk,
-                    response_status.get("statusDesc")
-                    or response_status.get("codeLiteral"),
-                )
-            else:
-                logger.warning(
-                    "Payment %s failed with the permanent token error %s, but the "
-                    "payment model does not implement invalidate_renew_token() - "
-                    "the dead token will keep being retried",
-                    payment.pk,
-                    response_status.get("codeLiteral"),
-                )
+            self._invalidate_renew_token(
+                payment,
+                response_status.get("statusDesc") or response_status.get("codeLiteral"),
+            )
         try:
             raise PayuApiError(response_dict)
         except PayuApiError:
@@ -1275,7 +1278,14 @@ class PayuProvider(BasicProvider):
                         payment.change_status(status)
                     elif change_status_unless_confirmed(payment, status):
                         if status == PaymentStatus.REJECTED:
-                            self._store_rejection_transaction(payment)
+                            rejection = self._store_rejection_transaction(payment)
+                            if rejection and is_permanent_card_decline(rejection):
+                                self._invalidate_renew_token(
+                                    payment,
+                                    rejection["card"]["cardData"].get(
+                                        "cardResponseCodeDesc"
+                                    ),
+                                )
                     else:
                         # A CONFIRMED payment must not be demoted by a later
                         # notification. PayU can deliver duplicate/out-of-order
@@ -1298,6 +1308,30 @@ class PayuProvider(BasicProvider):
                     return HttpResponse("ok", status=200)
         return HttpResponse("not ok", status=500)
 
+    @staticmethod
+    def _invalidate_renew_token(payment, reason):
+        """Drop a stored card token that can never be charged again.
+
+        Renewal tasks stop selecting the account and interactive users get a
+        fresh card widget instead of a guaranteed failure.
+        """
+        invalidate = getattr(payment, "invalidate_renew_token", None)
+        if callable(invalidate):
+            invalidate()
+            logger.info(
+                "Invalidated the renew token of payment %s after %s",
+                payment.pk,
+                reason,
+            )
+        else:
+            logger.warning(
+                "Payment %s failed with the permanent token error %s, but the "
+                "payment model does not implement invalidate_renew_token() - "
+                "the dead token will keep being retried",
+                payment.pk,
+                reason,
+            )
+
     def _store_rejection_transaction(self, payment):
         """Store the PayU transaction detail of a rejected order.
 
@@ -1305,7 +1339,7 @@ class PayuProvider(BasicProvider):
         (paymentFlow + card response codes, e.g. "114 - 3ds authentication
         error") is the only record of why the payment was declined, so keep
         it in extra_data for diagnostics. Best-effort: a fetch failure must
-        never break the notification ack.
+        never break the notification ack. Returns the stored detail, or None.
         """
         try:
             response = requests.get(
@@ -1319,18 +1353,15 @@ class PayuProvider(BasicProvider):
                 payment.pk,
                 e,
             )
-            return
+            return None
         if not transactions:
-            return
-        add_extra_data(
-            payment,
-            {
-                "rejection_transaction": {
-                    "paymentFlow": transactions[0].get("paymentFlow"),
-                    "card": transactions[0].get("card"),
-                }
-            },
-        )
+            return None
+        rejection = {
+            "paymentFlow": transactions[0].get("paymentFlow"),
+            "card": transactions[0].get("card"),
+        }
+        add_extra_data(payment, {"rejection_transaction": rejection})
+        return rejection
 
     def process_data(self, payment, request, *args, **kwargs):
         self.request = request
