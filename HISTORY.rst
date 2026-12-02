@@ -2,8 +2,8 @@
 
 History
 -------
-unreleased
-**********
+2.10.0 (2026-12-02)
+*******************
 * A stored-token charge (``ONE_CLICK_CARD_RECURRING``) that the issuer
   declines with a card response code meaning the card data must change -
   ``SAC``, ``SPF``, ``132``, ``ST5``, ``S54``, ``S04``, ``S43``, ``ST8`` -
