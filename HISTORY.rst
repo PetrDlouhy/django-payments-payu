@@ -2,6 +2,18 @@
 
 History
 -------
+unreleased
+**********
+* ``get_paymethod_tokens``, ``reject_order`` and the existing-order lookup in
+  ``create_order`` refresh an expired access token (HTTP 401) once and retry,
+  like ``delete_card_token``. PayU expires the token after ~12 hours, so in a
+  long-running process these calls failed: ``get_paymethod_tokens`` returned
+  PayU's error body, ``reject_order`` raised ``KeyError``, and a repeated
+  ``create_order`` served the stored redirect of an order that PayU had
+  already canceled instead of creating a new one. They now raise
+  ``PayuUnavailableError`` on network errors, and ``reject_order`` lets it
+  propagate instead of returning ``False``.
+
 2.10.0 (2026-12-02)
 *******************
 * A stored-token charge (``ONE_CLICK_CARD_RECURRING``) that the issuer
