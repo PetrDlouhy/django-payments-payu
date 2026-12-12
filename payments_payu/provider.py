@@ -976,21 +976,23 @@ class PayuProvider(BasicProvider):
             "Authorization": "Bearer %s" % self.token,
         }
 
+    def _send_authorized(self, method, url):
+        """Send a request with the cached access token, renewing it once on HTTP 401.
+
+        PayU expires access tokens after ~12 hours, while the provider keeps one
+        for the life of the process.
+        """
+        response = _send(method, url, headers=self.get_token_headers())
+        if response.status_code == 401:
+            self._refresh_access_token()
+            response = _send(method, url, headers=self.get_token_headers())
+        return response
+
     def delete_card_token(self, card_token):
         "Deactivate card token on PayU"
 
         payu_delete_token_url = urljoin(self.payu_token_url, card_token)
-        response = _send(
-            requests.delete, payu_delete_token_url, headers=self.get_token_headers()
-        )
-        if response.status_code == 401:
-            # The cached access token expired (PayU issues them for ~12h).
-            self._refresh_access_token()
-            response = _send(
-                requests.delete,
-                payu_delete_token_url,
-                headers=self.get_token_headers(),
-            )
+        response = self._send_authorized(requests.delete, payu_delete_token_url)
         if response.status_code >= 500:
             raise _unavailable_error(response, "Server error")
         return response.status_code == 204
@@ -1009,9 +1011,8 @@ class PayuProvider(BasicProvider):
         (canceled/rejected).
         """
         try:
-            response = requests.get(
-                self._get_payu_api_order_url(payment.transaction_id),
-                headers=self.get_token_headers(),
+            response = self._send_authorized(
+                requests.get, self._get_payu_api_order_url(payment.transaction_id)
             )
             order_status = json.loads(response.text)["orders"][0]["status"]
         except (requests.RequestException, PayuApiError, ValueError, LookupError):
@@ -1160,9 +1161,7 @@ class PayuProvider(BasicProvider):
     def get_paymethod_tokens(self):
         "Get pay methods of POS, if authenticated with 'trusted_merchant' grant type, it will get also card tokens"
 
-        response = requests.get(
-            self.payu_api_paymethods_url, headers=self.get_token_headers()
-        )
+        response = self._send_authorized(requests.get, self.payu_api_paymethods_url)
         response_dict = json.loads(response.text)
         return response_dict
 
@@ -1176,12 +1175,8 @@ class PayuProvider(BasicProvider):
         try:
             # If the payment have status WAITING_FOR_CONFIRMATION, it is needed to make two calls of DELETE
             # http://developers.payu.com/pl/restapi.html#cancellation
-            response1 = json.loads(
-                requests.delete(url, headers=self.get_token_headers()).text
-            )
-            response2 = json.loads(
-                requests.delete(url, headers=self.get_token_headers()).text
-            )
+            response1 = json.loads(self._send_authorized(requests.delete, url).text)
+            response2 = json.loads(self._send_authorized(requests.delete, url).text)
 
             if (
                 response1["status"]["statusCode"]
@@ -1192,6 +1187,8 @@ class PayuProvider(BasicProvider):
                 return True
             else:
                 raise PayuApiError(response1, response2)
+        except PayuUnavailableError:
+            raise
         except PayuApiError:
             return False
 

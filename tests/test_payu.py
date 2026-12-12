@@ -1068,7 +1068,9 @@ class TestPayuProvider(TestCase):
             result = subprocess.run(
                 [
                     "node",
-                    os.path.join(os.path.dirname(__file__), "js", "widget_callbacks.mjs"),
+                    os.path.join(
+                        os.path.dirname(__file__), "js", "widget_callbacks.mjs"
+                    ),
                     rendered.name,
                 ],
                 capture_output=True,
@@ -3007,7 +3009,12 @@ class TestPayuProvider(TestCase):
                 raised.exception.code_literal,
                 raised.exception.status_desc,
             ),
-            ("9102", "OPENPAYU_BUSINESS_ERROR", "NO_BALANCE", "Lack of funds in account"),
+            (
+                "9102",
+                "OPENPAYU_BUSINESS_ERROR",
+                "NO_BALANCE",
+                "Lack of funds in account",
+            ),
         )
 
         self.assertEqual(refund_request_mock.call_count, 1)
@@ -3956,6 +3963,78 @@ class TestPayuUnavailable(TestCase):
                 "Content-Type": "application/json",
             },
         )
+
+    def test_get_paymethod_tokens_refreshes_expired_access_token(self):
+        provider = self.make_provider()
+        provider.token = "expired_token"
+        with patch("requests.post") as mocked_post, patch("requests.get") as mocked_get:
+            mocked_post.return_value = mock_response(
+                200, '{"access_token": "fresh_token"}'
+            )
+            mocked_get.side_effect = [
+                mock_response(401, '{"error": "invalid_token"}'),
+                mock_response(200, '{"cardTokens": []}'),
+            ]
+            self.assertEqual(provider.get_paymethod_tokens(), {"cardTokens": []})
+        mocked_get.assert_called_with(
+            "http://mock.url/api/v2_1/paymethods/",
+            headers={
+                "Authorization": "Bearer fresh_token",
+                "Content-Type": "application/json",
+            },
+        )
+
+    def test_reject_order_refreshes_expired_access_token(self):
+        provider = self.make_provider()
+        provider.token = "expired_token"
+        payment = Payment()
+        payment.transaction_id = "1234"
+        success = mock_response(200, '{"status": {"statusCode": "SUCCESS"}}')
+        with patch("requests.post") as mocked_post, patch(
+            "requests.delete"
+        ) as mocked_delete:
+            mocked_post.return_value = mock_response(
+                200, '{"access_token": "fresh_token"}'
+            )
+            mocked_delete.side_effect = [
+                mock_response(401, '{"error": "invalid_token"}'),
+                success,
+                success,
+            ]
+            self.assertTrue(provider.reject_order(payment))
+        self.assertEqual(mocked_delete.call_count, 3)
+        self.assertEqual(payment.status, PaymentStatus.REJECTED)
+
+    def test_reject_order_network_error(self):
+        provider = self.make_provider()
+        provider.token = "cached_token"
+        payment = Payment()
+        payment.transaction_id = "1234"
+        with patch("requests.delete", side_effect=requests.ConnectionError("down")):
+            with self.assertRaises(PayuUnavailableError):
+                provider.reject_order(payment)
+
+    def test_existing_order_lookup_refreshes_expired_access_token(self):
+        """A stale token must not hide that the existing order is dead."""
+        provider = self.make_provider()
+        provider.token = "expired_token"
+        payment = Payment()
+        payment.transaction_id = "EXISTING_ORDER"
+        payment.extra_data = json.dumps(
+            {"card_response": {"redirectUri": "http://paybylink.example"}}
+        )
+        with patch("requests.post") as mocked_post, patch("requests.get") as mocked_get:
+            mocked_post.return_value = mock_response(
+                200, '{"access_token": "fresh_token"}'
+            )
+            mocked_get.side_effect = [
+                mock_response(401, '{"error": "invalid_token"}'),
+                mock_response(200, '{"orders": [{"status": "CANCELED"}]}'),
+            ]
+            self.assertIsNone(
+                provider._redirect_for_existing_order(payment, auto_renew=False)
+            )
+        self.assertEqual(provider.token, "fresh_token")
 
     def test_delete_card_token_rejection_returns_false(self):
         provider = self.make_provider()
