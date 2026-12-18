@@ -4,6 +4,11 @@ History
 -------
 unreleased
 **********
+* ``create_order`` puts a REJECTED or ERROR payment back to WAITING when it
+  registers a new PayU order on it, for example a card retry after PayU
+  canceled the first order. The new order can still be charged, but the
+  payment stayed REJECTED until PayU's notification, so the app treated it
+  as dead.
 * ``get_paymethod_tokens``, ``reject_order`` and the existing-order lookup in
   ``create_order`` refresh an expired access token (HTTP 401) once and retry,
   like ``delete_card_token``. PayU expires the token after ~12 hours, so in a

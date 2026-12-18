@@ -1073,6 +1073,10 @@ class PayuProvider(BasicProvider):
             payment._change_reason = "PayU Payments: create_order -> transaction_id"  # For django-simple-history
             payment.save(update_fields=["transaction_id"])
             payment._change_reason = None
+            if payment.status in (PaymentStatus.REJECTED, PaymentStatus.ERROR):
+                # The new order can still be charged: an earlier order's
+                # rejection must not hide it from the app until PayU notifies.
+                payment.change_status(PaymentStatus.WAITING)
 
             if "payMethods" in response_dict:
                 pay_method = response_dict["payMethods"]["payMethod"]

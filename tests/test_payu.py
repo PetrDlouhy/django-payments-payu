@@ -3564,6 +3564,22 @@ class TestPayuProvider(TestCase):
         self.assertEqual(result, "http://fresh-order.example")
         mocked_post.assert_called_once()
 
+    def test_create_order_replacing_a_dead_order_reopens_the_rejected_payment(self):
+        """PayU's CANCELED notification rejected the payment; a retry on it
+        registers a new, payable order, so the payment waits for PayU again."""
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.status = PaymentStatus.REJECTED
+        result, mocked_post = self._create_order_with_existing_payu_order(
+            {"orders": [{"status": "CANCELED"}]}
+        )
+        self.assertEqual(result, "http://fresh-order.example")
+        self.assertEqual(
+            (self.payment.transaction_id, self.payment.status),
+            ("FRESH_ORDER", PaymentStatus.WAITING),
+        )
+
     def test_create_order_existing_order_lookup_failure_serves_stored_redirect(self):
         """A failed order lookup must not fall through to a duplicate create.
 
