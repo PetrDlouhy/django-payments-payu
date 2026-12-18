@@ -4,6 +4,10 @@ History
 -------
 unreleased
 **********
+* ``get_access_token`` gives up after ``ACCESS_TOKEN_TIMEOUT`` (10 s) and
+  raises ``PayuUnavailableError``. It waited for PayU's OAuth endpoint
+  without a timeout, so a stalled endpoint hung every first API call of a
+  process, and with it the database locks its caller held.
 * ``get_paymethod_tokens``, ``reject_order`` and the existing-order lookup in
   ``create_order`` refresh an expired access token (HTTP 401) once and retry,
   like ``delete_card_token``. PayU expires the token after ~12 hours, so in a

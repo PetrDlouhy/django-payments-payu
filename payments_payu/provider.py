@@ -495,6 +495,10 @@ def _unavailable_error(response, reason):
     )
 
 
+# Seconds to wait for an access token: callers may hold database locks meanwhile.
+ACCESS_TOKEN_TIMEOUT = 10
+
+
 def _send(method, url, *args, **kwargs):
     try:
         return method(url, *args, **kwargs)
@@ -950,7 +954,13 @@ class PayuProvider(BasicProvider):
         headers = {
             "Content-Type": "application/x-www-form-urlencoded",
         }
-        response = _send(requests.post, payu_auth_url, data=data, headers=headers)
+        response = _send(
+            requests.post,
+            payu_auth_url,
+            data=data,
+            headers=headers,
+            timeout=ACCESS_TOKEN_TIMEOUT,
+        )
         if response.status_code >= 500:
             raise _unavailable_error(response, "Server error")
         try:

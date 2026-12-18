@@ -19,6 +19,7 @@ from mock import MagicMock, Mock, patch
 from payments import FraudStatus, PaymentStatus, PurchasedItem, RedirectNeeded
 
 from payments_payu.provider import (
+    ACCESS_TOKEN_TIMEOUT,
     PaymentErrorForm,
     PaymentProcessor,
     PayuApiError,
@@ -674,6 +675,7 @@ class TestPayuProvider(TestCase):
                     "client_secret": "123abc",
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=ACCESS_TOKEN_TIMEOUT,
             )
 
     def test_redirect_payu_unauthorized_error(self):
@@ -702,6 +704,7 @@ class TestPayuProvider(TestCase):
                 "client_secret": "123abc",
             },
             headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=ACCESS_TOKEN_TIMEOUT,
         )
 
     def test_redirect_payu_integer_status_error(self):
@@ -791,6 +794,7 @@ class TestPayuProvider(TestCase):
                     "ext_customer_id": 123,
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=ACCESS_TOKEN_TIMEOUT,
             )
 
     def test_redirect_cvv_form(self):
