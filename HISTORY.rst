@@ -2,8 +2,8 @@
 
 History
 -------
-unreleased
-**********
+2.11.0 (unreleased)
+*******************
 * ``get_paymethod_tokens``, ``reject_order`` and the existing-order lookup in
   ``create_order`` refresh an expired access token (HTTP 401) once and retry,
   like ``delete_card_token``. PayU expires the token after ~12 hours, so in a
