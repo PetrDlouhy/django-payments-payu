@@ -4,6 +4,11 @@ History
 -------
 2.11.0 (unreleased)
 *******************
+* ``create_order`` logs an order rejected by PayU's antifraud system
+  (``BUSINESS_ERROR``) as a warning without traceback instead of
+  ``logger.exception``. It is PayU's verdict on the buyer, not an error; on
+  Blendkit it was the busiest Sentry issue (~30 a day, 609 buyers in 90 days).
+  The payment still gets ``FraudStatus.REJECT`` and the failure URL.
 * ``get_paymethod_tokens``, ``reject_order`` and the existing-order lookup in
   ``create_order`` refresh an expired access token (HTTP 401) once and retry,
   like ``delete_card_token``. PayU expires the token after ~12 hours, so in a
