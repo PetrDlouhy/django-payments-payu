@@ -442,10 +442,15 @@ class TestPayuProvider(TestCase):
             post.text = json.dumps(post_text)
             post.status_code = 200
             mocked_post.return_value = post
-            with self.assertRaises(RedirectNeeded) as context:
-                self.provider.get_form(payment=self.payment)
+            with self.assertLogs("payments_payu.provider", level="WARNING") as logs:
+                with self.assertRaises(RedirectNeeded) as context:
+                    self.provider.get_form(payment=self.payment)
             self.assertEqual(context.exception.args[0], "http://cancel.com")
             self.assertEqual(self.payment.fraud_status, FraudStatus.REJECT)
+            # PayU's antifraud verdict is a business outcome, not our error: a
+            # warning without traceback keeps it out of error trackers.
+            self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+            self.assertIsNone(logs.records[0].exc_info)
 
     def test_redirect_payu_duplicate_order(self):
         self.set_up_provider(

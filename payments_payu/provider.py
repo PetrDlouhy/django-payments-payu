@@ -1111,11 +1111,12 @@ class PayuProvider(BasicProvider):
             pass
 
         response_status = response_dict.get("status")
+        antifraud_rejected = (
+            isinstance(response_status, dict)
+            and response_status.get("statusCode") == "BUSINESS_ERROR"
+        )
         if response_status is not None:
-            if (
-                isinstance(response_status, dict)
-                and response_status.get("statusCode") == "BUSINESS_ERROR"
-            ):
+            if antifraud_rejected:
                 # Payment rejected by PayUs anti-fruad system
                 payment.change_fraud_status(FraudStatus.REJECT, message=response_dict)
             else:
@@ -1141,6 +1142,15 @@ class PayuProvider(BasicProvider):
                 payment,
                 response_status.get("statusDesc") or response_status.get("codeLiteral"),
             )
+        if antifraud_rejected:
+            # PayU's verdict on the buyer, not a failure of ours: no traceback,
+            # so error trackers don't fill up with expected declines.
+            logger.warning(
+                "PayU antifraud rejected order (payment id=%s): %s",
+                payment.pk,
+                response_dict,
+            )
+            return payment_processor.failureUrl
         try:
             raise PayuApiError(response_dict)
         except PayuApiError:
