@@ -2,7 +2,7 @@
 
 History
 -------
-2.11.0 (unreleased)
+2.11.0 (2026-12-23)
 *******************
 * ``create_order`` logs an order rejected by PayU's antifraud system
   (``BUSINESS_ERROR``) as a warning without traceback instead of
