@@ -22,6 +22,7 @@ from payments_payu.provider import (
     PaymentErrorForm,
     PaymentProcessor,
     PayuApiError,
+    PayuCardTokenNotDeletedError,
     PayuProvider,
     PayuRefundRejectedError,
     PayuUnavailableError,
@@ -2407,25 +2408,37 @@ class TestPayuProvider(TestCase):
         self.assertEqual(self.payment.captured_amount, Decimal("0"))
 
     def test_delete_card_token(self):
-        """Test delete_card_token()"""
+        """PayU lets only the token owner's trusted_merchant OAuth token delete it."""
         self.set_up_provider(
             True, True, get_refund_description=lambda payment, amount: "test"
         )
-        self.payment.transaction_id = "1234"
-        with patch("requests.delete") as mocked_post:
-            post = MagicMock()
-            post.text = '{"status": {"statusCode": "SUCCESS"}}'
-            post.status_code = 204
-            mocked_post.return_value = post
-            rejected = self.provider.delete_card_token("FOO_TOKEN")
-            self.assertTrue(rejected)
-            mocked_post.assert_called_with(
-                "http://mock.url/api/v2_1/tokens/FOO_TOKEN",
-                headers={
-                    "Authorization": "Bearer test_access_token",
-                    "Content-Type": "application/json",
-                },
+        with patch("requests.post") as mocked_post, patch(
+            "requests.delete"
+        ) as mocked_delete:
+            mocked_post.return_value = mock_response(
+                200, '{"access_token": "buyer_access_token"}'
             )
+            mocked_delete.return_value = mock_response(204, "")
+            self.provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
+        mocked_post.assert_called_once_with(
+            "http://mock.url/pl/standard/user/oauth/authorize",
+            data={
+                "grant_type": "trusted_merchant",
+                "client_id": POS_ID,
+                "client_secret": SECRET,
+                "email": "buyer@example.com",
+                "ext_customer_id": "42",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        mocked_delete.assert_called_once_with(
+            "http://mock.url/api/v2_1/tokens/FOO_TOKEN",
+            headers={
+                "Authorization": "Bearer buyer_access_token",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assertEqual(self.provider.token, "test_access_token")
 
     def test_get_paymethod_tokens(self):
         """Test delete_card_token()"""
@@ -3843,18 +3856,16 @@ class TestPayuUnavailable(TestCase):
 
     def test_access_token_is_fetched_on_first_api_call_only(self):
         provider = self.make_provider()
-        with patch("requests.post") as mocked_post, patch(
-            "requests.delete"
-        ) as mocked_delete:
+        with patch("requests.post") as mocked_post, patch("requests.get") as mocked_get:
             mocked_post.return_value = mock_response(
                 200, '{"access_token": "lazy_token"}'
             )
-            mocked_delete.return_value = mock_response(204, "")
-            self.assertTrue(provider.delete_card_token("FOO_TOKEN"))
-            self.assertTrue(provider.delete_card_token("BAR_TOKEN"))
+            mocked_get.return_value = mock_response(200, "{}")
+            provider.get_paymethod_tokens()
+            provider.get_paymethod_tokens()
         mocked_post.assert_called_once()
-        mocked_delete.assert_called_with(
-            "http://mock.url/api/v2_1/tokens/BAR_TOKEN",
+        mocked_get.assert_called_with(
+            "http://mock.url/api/v2_1/paymethods/",
             headers={
                 "Authorization": "Bearer lazy_token",
                 "Content-Type": "application/json",
@@ -3932,42 +3943,35 @@ class TestPayuUnavailable(TestCase):
 
     def test_delete_card_token_maintenance_page(self):
         provider = self.make_provider()
-        provider.token = "cached_token"
-        with patch("requests.delete") as mocked_delete:
+        with patch("requests.post") as mocked_post, patch(
+            "requests.delete"
+        ) as mocked_delete:
+            mocked_post.return_value = mock_response(200, '{"access_token": "t"}')
             mocked_delete.return_value = mock_response(503, MAINTENANCE_PAGE)
             with self.assertRaises(PayuUnavailableError):
-                provider.delete_card_token("FOO_TOKEN")
+                provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
 
     def test_delete_card_token_network_error(self):
         provider = self.make_provider()
-        provider.token = "cached_token"
-        with patch("requests.delete", side_effect=requests.ConnectionError("down")):
+        with patch("requests.post") as mocked_post, patch(
+            "requests.delete", side_effect=requests.ConnectionError("down")
+        ):
+            mocked_post.return_value = mock_response(200, '{"access_token": "t"}')
             with self.assertRaises(PayuUnavailableError):
-                provider.delete_card_token("FOO_TOKEN")
+                provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
 
-    def test_delete_card_token_refreshes_expired_access_token(self):
-        """A cached token older than PayU's ~12h lifetime is answered with 401."""
+    def test_delete_card_token_trusted_merchant_refused(self):
+        """A POS without the trusted_merchant grant fails at authorization."""
         provider = self.make_provider()
-        provider.token = "expired_token"
         with patch("requests.post") as mocked_post, patch(
             "requests.delete"
         ) as mocked_delete:
             mocked_post.return_value = mock_response(
-                200, '{"access_token": "fresh_token"}'
+                400, '{"error": "unauthorized_client"}'
             )
-            mocked_delete.side_effect = [
-                mock_response(401, '{"error": "invalid_token"}'),
-                mock_response(204, ""),
-            ]
-            self.assertTrue(provider.delete_card_token("FOO_TOKEN"))
-        self.assertEqual(provider.token, "fresh_token")
-        mocked_delete.assert_called_with(
-            "http://mock.url/api/v2_1/tokens/FOO_TOKEN",
-            headers={
-                "Authorization": "Bearer fresh_token",
-                "Content-Type": "application/json",
-            },
-        )
+            with self.assertRaises(PayuApiError):
+                provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
+        mocked_delete.assert_not_called()
 
     def test_get_paymethod_tokens_refreshes_expired_access_token(self):
         provider = self.make_provider()
@@ -4041,11 +4045,21 @@ class TestPayuUnavailable(TestCase):
             )
         self.assertEqual(provider.token, "fresh_token")
 
-    def test_delete_card_token_rejection_returns_false(self):
+    def test_delete_card_token_rejection_carries_payu_answer(self):
+        """PayU's answer to a client_credentials token (measured on production)."""
+        body = (
+            '{"status":{"statusCode":"ERROR_VALUE_INVALID","code":"8062",'
+            '"codeLiteral":"INVALID_AUTH_FOR_THIS_ORDER",'
+            '"statusDesc":"Permission denied for given action"}}'
+        )
         provider = self.make_provider()
-        provider.token = "cached_token"
-        with patch("requests.delete") as mocked_delete:
-            mocked_delete.return_value = mock_response(
-                404, '{"status": {"statusCode": "DATA_NOT_FOUND"}}'
-            )
-            self.assertFalse(provider.delete_card_token("FOO_TOKEN"))
+        with patch("requests.post") as mocked_post, patch(
+            "requests.delete"
+        ) as mocked_delete:
+            mocked_post.return_value = mock_response(200, '{"access_token": "t"}')
+            mocked_delete.return_value = mock_response(403, body)
+            with self.assertRaises(PayuCardTokenNotDeletedError) as cm:
+                provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
+        self.assertEqual(cm.exception.status_code, 403)
+        self.assertEqual(cm.exception.body, body)
+        self.assertIn("INVALID_AUTH_FOR_THIS_ORDER", str(cm.exception))

@@ -2,6 +2,18 @@
 
 History
 -------
+unreleased
+**********
+* ``delete_card_token(card_token, ext_customer_id, email)`` authenticates with
+  a ``trusted_merchant`` access token of the token's owner. PayU answered every
+  deletion with the shared ``client_credentials`` token with HTTP 403
+  ``INVALID_AUTH_FOR_THIS_ORDER`` (code 8062), so no card token was ever
+  deleted: on Blendkit 1,223 tokens of cancelled subscriptions in 6 weeks, all
+  403. PayU keys the token on ``ext_customer_id``; the e-mail is required by
+  the grant but not matched. Breaking: the two new arguments are required,
+  and a refusal raises ``PayuCardTokenNotDeletedError`` (a ``PayuApiError``
+  with ``status_code`` and ``body``) instead of returning ``False``.
+
 2.11.0 (2026-12-23)
 *******************
 * ``create_order`` logs an order rejected by PayU's antifraud system

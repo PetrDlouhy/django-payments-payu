@@ -486,6 +486,15 @@ class PayuRefundRejectedError(ValueError):
         self.status_desc = status_desc
 
 
+class PayuCardTokenNotDeletedError(PayuApiError):
+    """PayU answered a card token deletion with something other than HTTP 204."""
+
+    def __init__(self, message, status_code, body):
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
+
+
 def _unavailable_error(response, reason):
     body = response.text[:200]
     return PayuUnavailableError(
@@ -988,14 +997,39 @@ class PayuProvider(BasicProvider):
             response = _send(method, url, headers=self.get_token_headers())
         return response
 
-    def delete_card_token(self, card_token):
-        "Deactivate card token on PayU"
+    def delete_card_token(self, card_token, ext_customer_id, email):
+        """Deactivate a card token on PayU.
 
-        payu_delete_token_url = urljoin(self.payu_token_url, card_token)
-        response = self._send_authorized(requests.delete, payu_delete_token_url)
+        PayU deletes a token only with a trusted_merchant access token for the
+        ``ext_customer_id`` that holds it; the e-mail is required but not
+        matched. A client_credentials token gets HTTP 403
+        INVALID_AUTH_FOR_THIS_ORDER for every token. The same card saved again
+        gets the same token back, so delete it only once nothing uses it.
+        """
+        access_token = self.get_access_token(
+            self.pos_id,
+            self.client_secret,
+            grant_type="trusted_merchant",
+            email=email,
+            customer_id=ext_customer_id,
+        )
+        response = _send(
+            requests.delete,
+            urljoin(self.payu_token_url, card_token),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer %s" % access_token,
+            },
+        )
         if response.status_code >= 500:
             raise _unavailable_error(response, "Server error")
-        return response.status_code == 204
+        if response.status_code != 204:
+            raise PayuCardTokenNotDeletedError(
+                f"PayU refused to delete a card token: HTTP {response.status_code}, "
+                f"body: {response.text[:200]!r}",
+                status_code=response.status_code,
+                body=response.text,
+            )
 
     def _redirect_for_existing_order(self, payment, auto_renew):
         """Resolve a create_order call for a payment that already has a PayU order.
