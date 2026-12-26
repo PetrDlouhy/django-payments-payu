@@ -486,6 +486,11 @@ class PayuRefundRejectedError(ValueError):
         self.status_desc = status_desc
 
 
+# (connect, read) seconds for every outbound call: PayU and Apple are called
+# inside web requests, some of them holding database row locks.
+REQUEST_TIMEOUT = (5, 30)
+
+
 def _unavailable_error(response, reason):
     body = response.text[:200]
     return PayuUnavailableError(
@@ -497,7 +502,7 @@ def _unavailable_error(response, reason):
 
 def _send(method, url, *args, **kwargs):
     try:
-        return method(url, *args, **kwargs)
+        return method(url, *args, timeout=REQUEST_TIMEOUT, **kwargs)
     except (requests.ConnectionError, requests.Timeout) as e:
         raise PayuUnavailableError(f"PayU is unreachable: {e}") from e
 
@@ -727,6 +732,8 @@ class PayuProvider(BasicProvider):
             validation_url,
             json=payload,
             cert=self.apple_pay.get("certificate"),
+            timeout=REQUEST_TIMEOUT,
+            allow_redirects=False,
         )
         return response.json()
 
@@ -1352,6 +1359,7 @@ class PayuProvider(BasicProvider):
             response = requests.get(
                 f"{self.payu_api_orders_url}{payment.transaction_id}/transactions",
                 headers=self.get_token_headers(),
+                timeout=REQUEST_TIMEOUT,
             )
             transactions = json.loads(response.text).get("transactions") or []
         except (requests.RequestException, ValueError) as e:
