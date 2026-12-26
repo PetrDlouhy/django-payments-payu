@@ -1062,6 +1062,11 @@ class PayuProvider(BasicProvider):
                 return redirect
         payment_processor.pos_id = self.pos_id
         json_data = payment_processor.as_json()
+        # A one-time widget token is a different card than the stored one:
+        # its permanent errors must not drop the buyer's saved card.
+        renew_token = payment.get_renew_token()
+        sent_token = json_data.get("payMethods", {}).get("payMethod", {}).get("value")
+        charges_stored_token = renew_token is not None and sent_token == renew_token
         response_dict = self.post_request(
             self.payu_api_orders_url,
             data=json.dumps(json_data),
@@ -1137,7 +1142,7 @@ class PayuProvider(BasicProvider):
                 response_dict,
             )
             return ""
-        if is_permanent_token_error(response_status):
+        if charges_stored_token and is_permanent_token_error(response_status):
             self._invalidate_renew_token(
                 payment,
                 response_status.get("statusDesc") or response_status.get("codeLiteral"),
