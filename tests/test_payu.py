@@ -19,6 +19,7 @@ from mock import MagicMock, Mock, patch
 from payments import FraudStatus, PaymentStatus, PurchasedItem, RedirectNeeded
 
 from payments_payu.provider import (
+    REQUEST_TIMEOUT,
     PaymentErrorForm,
     PaymentProcessor,
     PayuApiError,
@@ -426,6 +427,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_redirect_payu_bussiness_error(self):
@@ -646,6 +648,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_redirect_payu_unauthorized_status(self):
@@ -679,6 +682,7 @@ class TestPayuProvider(TestCase):
                     "client_secret": "123abc",
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_redirect_payu_unauthorized_error(self):
@@ -707,6 +711,7 @@ class TestPayuProvider(TestCase):
                 "client_secret": "123abc",
             },
             headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=REQUEST_TIMEOUT,
         )
 
     def test_redirect_payu_integer_status_error(self):
@@ -796,6 +801,7 @@ class TestPayuProvider(TestCase):
                     "ext_customer_id": 123,
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_redirect_cvv_form(self):
@@ -857,6 +863,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_showing_cvv_form(self):
@@ -970,6 +977,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
             self.assertEqual(context.exception.args[0], "test_redirect_uri")
 
@@ -1255,6 +1263,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
         self.assertEqual(self.payment.status, PaymentStatus.WAITING)
         self.assertEqual(self.payment.captured_amount, Decimal("0"))
@@ -1476,6 +1485,8 @@ class TestPayuProvider(TestCase):
                 "initiativeContext": "example.com",
             },
             cert=("/tmp/cert.pem", "/tmp/key.pem"),
+            timeout=REQUEST_TIMEOUT,
+            allow_redirects=False,
         )
 
     def test_apple_pay_merchant_validation_apple_gateway_hosts(self):
@@ -2221,6 +2232,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
         self.assertEqual(self.payment.status, PaymentStatus.WAITING)
         self.assertEqual(self.payment.captured_amount, Decimal("0"))
@@ -2288,6 +2300,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
         self.assertEqual(self.payment.status, PaymentStatus.WAITING)
         self.assertEqual(self.payment.captured_amount, Decimal("0"))
@@ -2356,6 +2369,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
         self.assertEqual(self.payment.status, PaymentStatus.WAITING)
         self.assertEqual(self.payment.captured_amount, Decimal("0"))
@@ -2425,6 +2439,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_get_paymethod_tokens(self):
@@ -2448,6 +2463,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
 
     def test_reject_order(self):
@@ -2469,6 +2485,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
         self.assertEqual(self.payment.status, PaymentStatus.REJECTED)
         self.payment.refresh_from_db()
@@ -2493,6 +2510,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
         self.assertEqual(self.payment.status, PaymentStatus.WAITING)
         self.payment.refresh_from_db()
@@ -3871,7 +3889,8 @@ class TestPayuProvider(TestCase):
                         "headers": {
                             "Authorization": f"Bearer {access_token}",
                             "Content-Type": "application/json",
-                        }
+                        },
+                        "timeout": REQUEST_TIMEOUT,
                     },
                 )
                 requests_post_mock_call_data_expected = {
@@ -3937,6 +3956,7 @@ class TestPayuProvider(TestCase):
                     "Authorization": "Bearer test_access_token",
                     "Content-Type": "application/json",
                 },
+                timeout=REQUEST_TIMEOUT,
             )
 
 
@@ -3987,6 +4007,7 @@ class TestPayuUnavailable(TestCase):
                 "Authorization": "Bearer lazy_token",
                 "Content-Type": "application/json",
             },
+            timeout=REQUEST_TIMEOUT,
         )
 
     def test_maintenance_page_from_auth_endpoint(self):
@@ -4095,6 +4116,7 @@ class TestPayuUnavailable(TestCase):
                 "Authorization": "Bearer fresh_token",
                 "Content-Type": "application/json",
             },
+            timeout=REQUEST_TIMEOUT,
         )
 
     def test_get_paymethod_tokens_refreshes_expired_access_token(self):
@@ -4115,6 +4137,7 @@ class TestPayuUnavailable(TestCase):
                 "Authorization": "Bearer fresh_token",
                 "Content-Type": "application/json",
             },
+            timeout=REQUEST_TIMEOUT,
         )
 
     def test_reject_order_refreshes_expired_access_token(self):
@@ -4177,3 +4200,44 @@ class TestPayuUnavailable(TestCase):
                 404, '{"status": {"statusCode": "DATA_NOT_FOUND"}}'
             )
             self.assertFalse(provider.delete_card_token("FOO_TOKEN"))
+
+    def test_every_payu_request_has_a_timeout(self):
+        """A hanging PayU must not block the web worker forever."""
+        provider = self.make_provider()
+        payment = Payment()
+        payment.transaction_id = "ORDER"
+        with patch("requests.post") as mocked_post, patch(
+            "requests.get"
+        ) as mocked_get, patch("requests.delete") as mocked_delete:
+            mocked_post.side_effect = [
+                mock_response(200, '{"access_token": "token"}'),
+                mock_response(200, '{"status": {"statusCode": "SUCCESS"}}'),
+            ]
+            mocked_get.side_effect = [
+                mock_response(200, '{"orders": [{"status": "NEW"}]}'),
+                mock_response(200, '{"transactions": []}'),
+            ]
+            mocked_delete.return_value = mock_response(204, "")
+            provider.post_request("http://mock.url/api/v2_1/orders/", data="{}")
+            provider._redirect_for_existing_order(payment, auto_renew=False)
+            provider._store_rejection_transaction(payment)
+            provider.delete_card_token("FOO_TOKEN")
+        calls = (
+            mocked_post.call_args_list
+            + mocked_get.call_args_list
+            + mocked_delete.call_args_list
+        )
+        self.assertEqual(len(calls), 5)
+        for call in calls:
+            self.assertEqual(call.kwargs.get("timeout"), REQUEST_TIMEOUT, call)
+
+    def test_apple_pay_merchant_validation_has_a_timeout(self):
+        provider = self.make_provider()
+        provider.apple_pay = {"merchant_id": "merchant.com.test"}
+        with patch("requests.post") as mocked_post:
+            mocked_post.return_value.json.return_value = {}
+            provider.validate_apple_pay_merchant(
+                "https://apple-pay-gateway.apple.com/paymentservices/startSession"
+            )
+        self.assertEqual(mocked_post.call_args.kwargs["timeout"], REQUEST_TIMEOUT)
+        self.assertIs(mocked_post.call_args.kwargs["allow_redirects"], False)
