@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import json
 import logging
 import re
@@ -1224,8 +1225,18 @@ class PayuProvider(BasicProvider):
             signature = request.body + key.encode("utf8")
             m.update(signature)
             signature = m.hexdigest()
-            if incoming_signature == signature:
+            if hmac.compare_digest(incoming_signature, signature):
                 data = json.loads(request.body.decode("utf8"))
+                if not self._is_own_order(payment, data):
+                    logger.warning(
+                        "Ignoring PayU notification for order %s/%s posted to "
+                        "payment %s (order %s)",
+                        data.get("order", data).get("orderId"),
+                        data.get("order", data).get("extOrderId"),
+                        payment.pk,
+                        payment.transaction_id,
+                    )
+                    return HttpResponse("not ok", status=500)
                 add_new_status(payment, data)
                 if "refund" in data:
                     refunded_price = dequantize_price(
@@ -1314,6 +1325,23 @@ class PayuProvider(BasicProvider):
                         )
                     return HttpResponse("ok", status=200)
         return HttpResponse("not ok", status=500)
+
+    @staticmethod
+    def _is_own_order(payment, data):
+        """Does a signed notification describe this payment's PayU order?
+
+        The signature proves PayU sent the body, not that it belongs to the
+        process URL it was posted to. Order notifications carry the ids in
+        "order", refund notifications at the top level. PayU can notify before
+        create_order stored the order id; extOrderId (our token) decides then.
+        """
+        ids = data.get("order", data)
+        order_id, ext_order_id = ids.get("orderId"), ids.get("extOrderId")
+        if order_id is not None and payment.transaction_id:
+            return str(order_id) == str(payment.transaction_id)
+        if ext_order_id is not None:
+            return ext_order_id == payment.token
+        return True
 
     @staticmethod
     def _invalidate_renew_token(payment, reason):
