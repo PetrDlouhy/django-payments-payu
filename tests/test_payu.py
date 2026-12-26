@@ -3481,6 +3481,103 @@ class TestPayuProvider(TestCase):
         mocked_request.status_code = 200
         return self.provider.process_data(payment=self.payment, request=mocked_request)
 
+    def _notify(self, body):
+        mocked_request = MagicMock()
+        mocked_request.body = json.dumps(body).encode("utf8")
+        signature = hashlib.md5(
+            mocked_request.body + SECOND_KEY.encode("utf8")
+        ).hexdigest()
+        mocked_request.META = {
+            "CONTENT_TYPE": "application/json",
+            "HTTP_OPENPAYU_SIGNATURE": "signature={};algorithm=MD5".format(signature),
+        }
+        return self.provider.process_data(payment=self.payment, request=mocked_request)
+
+    def _completed_order(self, order_id, ext_order_id):
+        return {
+            "order": {
+                "orderId": order_id,
+                "extOrderId": ext_order_id,
+                "status": "COMPLETED",
+                "totalAmount": "22000",
+                "currencyCode": "USD",
+            }
+        }
+
+    def test_process_notification_of_another_order_is_refused(self):
+        """A signed notification only applies to the payment's own PayU order."""
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.transaction_id = "1234"
+        self.payment.save()
+        ret_val = self._notify(self._completed_order("9999", "other_token"))
+        self.assertEqual(ret_val.status_code, 500)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentStatus.WAITING)
+        self.assertEqual(self.payment.captured_amount, Decimal("0"))
+
+    def test_process_notification_refund_of_another_order_is_refused(self):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.transaction_id = "1234"
+        self.payment.captured_amount = self.payment.total
+        self.payment.change_status(PaymentStatus.CONFIRMED)
+        self.payment.save()
+        ret_val = self._notify(
+            {
+                "orderId": "9999",
+                "extOrderId": "other_token",
+                "refund": {
+                    "amount": "22000",
+                    "currencyCode": "USD",
+                    "status": "FINALIZED",
+                    "reasonDescription": "refund",
+                },
+            }
+        )
+        self.assertEqual(ret_val.status_code, 500)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentStatus.CONFIRMED)
+        self.assertEqual(self.payment.captured_amount, Decimal(220))
+
+    def test_process_notification_of_own_order_is_applied(self):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.transaction_id = "1234"
+        self.payment.save()
+        ret_val = self._notify(self._completed_order("1234", "bar_token"))
+        self.assertEqual(ret_val.content, b"ok")
+        self.assertEqual(self.payment.status, PaymentStatus.CONFIRMED)
+        self.assertEqual(self.payment.captured_amount, Decimal(220))
+
+    def test_process_notification_before_order_id_is_stored(self):
+        """PayU can notify before create_order saved the order id: match extOrderId."""
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.assertEqual(
+            self._notify(self._completed_order("9999", "other_token")).status_code,
+            500,
+        )
+        self.assertEqual(self.payment.status, PaymentStatus.WAITING)
+        ret_val = self._notify(self._completed_order("9999", "bar_token"))
+        self.assertEqual(ret_val.content, b"ok")
+        self.assertEqual(self.payment.status, PaymentStatus.CONFIRMED)
+
+    def test_process_notification_compares_signature_in_constant_time(self):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        with patch(
+            "payments_payu.provider.hmac.compare_digest", return_value=False
+        ) as compare:
+            ret_val = self._notify({"order": {"status": "COMPLETED"}})
+        compare.assert_called_once()
+        self.assertEqual(ret_val.status_code, 500)
+
     def _create_order_with_existing_payu_order(
         self, lookup, auto_renew=False, extra_data=None
     ):
