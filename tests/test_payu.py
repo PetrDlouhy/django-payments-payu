@@ -3352,8 +3352,44 @@ class TestPayuProvider(TestCase):
                 payment=self.payment, request=mocked_request
             )
 
-    def test_create_order_invalid_token_invalidates_renew_token(self):
-        """A permanent INVALID_TOKEN error drops the stored renew token.
+    INVALID_TOKEN_RESPONSE = {
+        "status": {
+            "statusCode": "ERROR_VALUE_INVALID",
+            "code": "8342",
+            "codeLiteral": "INVALID_TOKEN",
+            "statusDesc": "Invalid or expired token",
+        }
+    }
+
+    def test_widget_invalid_token_keeps_saved_card(self):
+        """INVALID_TOKEN on a one-time widget token says nothing about the
+        saved card.
+
+        The buyer types a new card although a saved one exists (host returns
+        no renew token: replacing the card, or a one-off variant). PayU refuses
+        the widget token - typically the same single-use token POSTed twice.
+        The saved card must stay usable for renewals.
+        """
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.token = "SAVED_CARD_TOKEN"
+        mocked_request = MagicMock()
+        mocked_request.POST = {"value": "ONE_TIME_WIDGET_TOKEN"}
+        mocked_request.META = {}
+        with patch.object(Payment, "get_renew_token", return_value=None):
+            with patch("requests.post") as mocked_post:
+                post = MagicMock()
+                post.text = json.dumps(self.INVALID_TOKEN_RESPONSE)
+                post.status_code = 400
+                mocked_post.return_value = post
+                self.provider.process_data(payment=self.payment, request=mocked_request)
+        self.assertEqual(self.payment.status, PaymentStatus.ERROR)
+        self.assertIs(self.payment.renew_token_invalidated, False)
+        self.assertEqual(self.payment.token, "SAVED_CARD_TOKEN")
+
+    def test_renew_invalid_token_invalidates_renew_token(self):
+        """A permanent INVALID_TOKEN error on the stored token drops it.
 
         Retrying a token PayU no longer knows can never succeed - the renewal
         task must stop selecting the account and interactive users must get a
@@ -3362,17 +3398,7 @@ class TestPayuProvider(TestCase):
         self.set_up_provider(
             True, True, get_refund_description=lambda payment, amount: "test"
         )
-        response = self._post_widget_token(
-            {
-                "status": {
-                    "statusCode": "ERROR_VALUE_INVALID",
-                    "code": "8342",
-                    "codeLiteral": "INVALID_TOKEN",
-                    "statusDesc": "Invalid or expired token",
-                }
-            }
-        )
-        self.assertEqual(response.status_code, 200)
+        self._renew_with_response(self.INVALID_TOKEN_RESPONSE)
         self.assertEqual(self.payment.status, PaymentStatus.ERROR)
         self.assertIs(self.payment.renew_token_invalidated, True)
 
@@ -3442,7 +3468,7 @@ class TestPayuProvider(TestCase):
         )
         with patch.object(Payment, "invalidate_renew_token", None):
             with self.assertLogs("payments_payu.provider", level="WARNING") as logs:
-                self._post_widget_token(
+                self._renew_with_response(
                     {
                         "status": {
                             "statusCode": "ERROR_VALUE_INVALID",
