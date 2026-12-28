@@ -3423,6 +3423,48 @@ class TestPayuProvider(TestCase):
         self.assertIs(self.payment.renew_token_invalidated, False)
         self.assertEqual(self.payment.token, "SAVED_CARD_TOKEN")
 
+    def test_widget_invalid_token_with_other_saved_card_keeps_it(self):
+        """A saved card exists but the buyer pays with a new widget token (no
+        recurring payments): PayU refusing the new token keeps the saved one."""
+        self.set_up_provider(
+            False, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.token = "SAVED_CARD_TOKEN"
+        mocked_request = MagicMock()
+        mocked_request.POST = {"value": "ONE_TIME_WIDGET_TOKEN"}
+        mocked_request.META = {}
+        with patch("requests.post") as mocked_post:
+            post = MagicMock()
+            post.text = json.dumps(self.INVALID_TOKEN_RESPONSE)
+            post.status_code = 400
+            mocked_post.return_value = post
+            self.provider.process_data(payment=self.payment, request=mocked_request)
+        self.assertEqual(self.payment.status, PaymentStatus.ERROR)
+        self.assertIs(self.payment.renew_token_invalidated, False)
+        self.assertEqual(self.payment.token, "SAVED_CARD_TOKEN")
+
+    def test_hosted_checkout_does_not_need_renew_token_getter(self):
+        """A hosted (pay-by-link) checkout sends no card token, so a payment
+        model without get_renew_token() still gets its PayU redirect."""
+        self.set_up_provider(
+            False, False, get_refund_description=lambda payment, amount: "test"
+        )
+        with patch.object(Payment, "get_renew_token", None):
+            with patch("requests.post") as mocked_post:
+                post = MagicMock()
+                post.text = json.dumps(
+                    {
+                        "redirectUri": "test_redirect_uri",
+                        "status": {"statusCode": "SUCCESS"},
+                        "orderId": 123,
+                    }
+                )
+                post.status_code = 200
+                mocked_post.return_value = post
+                with self.assertRaises(RedirectNeeded) as context:
+                    self.provider.get_form(payment=self.payment)
+        self.assertEqual(context.exception.args[0], "test_redirect_uri")
+
     def test_renew_invalid_token_invalidates_renew_token(self):
         """A permanent INVALID_TOKEN error on the stored token drops it.
 
