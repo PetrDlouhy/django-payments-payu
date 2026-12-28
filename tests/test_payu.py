@@ -2083,6 +2083,97 @@ class TestPayuProvider(TestCase):
         self.assertEqual(self.payment.captured_amount, Decimal("110"))
         self.assertEqual(self.payment.status, PaymentStatus.CONFIRMED)
 
+    @staticmethod
+    def _refund_notification(refund_id, amount):
+        return {
+            "orderId": "order-1",
+            "refund": {
+                "refundId": refund_id,
+                "amount": amount,
+                "currencyCode": "USD",
+                "status": "FINALIZED",
+                "reasonDescription": "refund",
+            },
+        }
+
+    def _set_up_captured_payment(self):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.captured_amount = Decimal(220)
+        self.payment.change_status(PaymentStatus.CONFIRMED)
+        self.payment.save()
+
+    def test_process_notification_repeated_refund_is_applied_once(self):
+        """PayU retries a refund notification until it gets "ok"."""
+        self._set_up_captured_payment()
+        notification = self._refund_notification("refund-1", "11000")
+
+        self.assertEqual(self._notify(notification).content, b"ok")
+        ret_val = self._notify(notification)
+
+        self.assertEqual(ret_val.status_code, 200)
+        self.assertEqual(ret_val.content, b"ok")
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.captured_amount, Decimal(110))
+        self.assertEqual(self.payment.status, PaymentStatus.CONFIRMED)
+
+    def test_process_notification_distinct_refunds_are_all_applied(self):
+        self._set_up_captured_payment()
+
+        self._notify(self._refund_notification("refund-1", "5000"))
+        self._notify(self._refund_notification("refund-2", "5000"))
+
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.captured_amount, Decimal(120))
+
+    def test_process_notification_late_completed_keeps_partial_refund(self):
+        self._set_up_captured_payment()
+        self._notify(self._refund_notification("refund-1", "11000"))
+
+        ret_val = self._notify(
+            {
+                "order": {
+                    "status": "COMPLETED",
+                    "totalAmount": "22000",
+                    "currencyCode": "USD",
+                }
+            }
+        )
+
+        self.assertEqual(ret_val.content, b"ok")
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.captured_amount, Decimal(110))
+        self.assertEqual(self.payment.status, PaymentStatus.CONFIRMED)
+
+    def test_process_notification_late_completed_keeps_refunded_status(self):
+        self._set_up_captured_payment()
+        self._notify(self._refund_notification("refund-1", "22000"))
+
+        ret_val = self._notify(
+            {
+                "order": {
+                    "status": "COMPLETED",
+                    "totalAmount": "22000",
+                    "currencyCode": "USD",
+                }
+            }
+        )
+
+        self.assertEqual(ret_val.content, b"ok")
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentStatus.REFUNDED)
+
+    def test_process_notification_late_pending_keeps_refunded_status(self):
+        self._set_up_captured_payment()
+        self._notify(self._refund_notification("refund-1", "22000"))
+
+        ret_val = self._notify({"order": {"status": "PENDING"}})
+
+        self.assertEqual(ret_val.content, b"ok")
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, PaymentStatus.REFUNDED)
+
     def test_process_notification_refund_not_finalized(self):
         """Test processing PayU partial refund notification"""
         self.set_up_provider(

@@ -4,6 +4,14 @@ History
 -------
 unreleased
 **********
+* ``process_notification`` applies a FINALIZED refund notification once per
+  ``refundId``. PayU repeats a notification until it gets ``ok``, and every
+  repeat subtracted the refund from ``captured_amount`` again; the second
+  delivery of a half refund marked the payment ``REFUNDED``.
+* After a FINALIZED refund, a late or repeated order status notification
+  (``COMPLETED``, ``PENDING`` ...) is acknowledged without changes. A late
+  ``COMPLETED`` used to restore the full ``captured_amount`` and move a
+  ``REFUNDED`` payment back to ``CONFIRMED``.
 * ``process_notification`` applies a signed notification only to the payment
   of its PayU order: ``orderId`` must match ``transaction_id`` (or, before
   the order id is stored, ``extOrderId`` must match the payment token). A
