@@ -3578,6 +3578,37 @@ class TestPayuProvider(TestCase):
         compare.assert_called_once()
         self.assertEqual(ret_val.status_code, 500)
 
+    def test_process_notification_non_ascii_signature_is_refused(self):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        mocked_request = MagicMock()
+        mocked_request.body = json.dumps(
+            self._completed_order("1234", "bar_token")
+        ).encode("utf8")
+        mocked_request.META = {
+            "CONTENT_TYPE": "application/json",
+            "HTTP_OPENPAYU_SIGNATURE": "signature=é;algorithm=MD5",
+        }
+        ret_val = self.provider.process_data(
+            payment=self.payment, request=mocked_request
+        )
+        self.assertEqual(ret_val.status_code, 500)
+        self.assertEqual(self.payment.status, PaymentStatus.WAITING)
+
+    def test_process_notification_of_another_order_logs_ids_without_token(self):
+        self.set_up_provider(
+            True, True, get_refund_description=lambda payment, amount: "test"
+        )
+        self.payment.transaction_id = "1234"
+        self.payment.save()
+        with self.assertLogs("payments_payu.provider", level="WARNING") as logs:
+            self._notify(self._completed_order("9999", "other_token"))
+        (message,) = logs.output
+        self.assertIn("9999", message)
+        self.assertIn("payment 1 ", message)
+        self.assertNotIn("other_token", message)
+
     def _create_order_with_existing_payu_order(
         self, lookup, auto_renew=False, extra_data=None
     ):
