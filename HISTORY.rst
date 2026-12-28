@@ -20,6 +20,11 @@ unreleased
   and a refusal raises ``PayuCardTokenNotDeletedError`` (a ``PayuApiError``
   with ``status_code`` and ``body``) instead of returning ``False``. Success
   still returns ``True``.
+* ``create_order`` invalidates the renew token on ``INVALID_TOKEN`` (or the
+  unverified-first-payment 108) only when the order charged the stored token.
+  A one-time card token typed into the widget is a different card; its
+  rejection no longer drops the buyer's saved card. On Blendkit it sent 161
+  false "payment method needs attention" e-mails in a month.
 
 2.11.0 (2026-12-23)
 *******************
