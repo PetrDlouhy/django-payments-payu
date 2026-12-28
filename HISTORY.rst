@@ -18,7 +18,8 @@ unreleased
   403. PayU keys the token on ``ext_customer_id``; the e-mail is required by
   the grant but not matched. Breaking: the two new arguments are required,
   and a refusal raises ``PayuCardTokenNotDeletedError`` (a ``PayuApiError``
-  with ``status_code`` and ``body``) instead of returning ``False``.
+  with ``status_code`` and ``body``) instead of returning ``False``. Success
+  still returns ``True``.
 
 2.11.0 (2026-12-23)
 *******************
