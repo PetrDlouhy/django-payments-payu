@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import pickle
 import shutil
 import subprocess
 import tempfile
@@ -2433,7 +2434,9 @@ class TestPayuProvider(TestCase):
                 200, '{"access_token": "buyer_access_token"}'
             )
             mocked_delete.return_value = mock_response(204, "")
-            self.provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
+            self.assertTrue(
+                self.provider.delete_card_token("FOO_TOKEN", "42", "buyer@example.com")
+            )
         mocked_post.assert_called_once_with(
             "http://mock.url/pl/standard/user/oauth/authorize",
             data={
@@ -4256,3 +4259,11 @@ class TestPayuUnavailable(TestCase):
             )
         self.assertEqual(mocked_post.call_args.kwargs["timeout"], REQUEST_TIMEOUT)
         self.assertIs(mocked_post.call_args.kwargs["allow_redirects"], False)
+
+    def test_delete_card_token_rejection_pickles(self):
+        """Celery and multiprocessing carry the exception through pickle."""
+        error = PayuCardTokenNotDeletedError("refused", status_code=403, body="{}")
+        copy = pickle.loads(pickle.dumps(error))
+        self.assertEqual(copy.status_code, 403)
+        self.assertEqual(copy.body, "{}")
+        self.assertEqual(str(copy), "refused")

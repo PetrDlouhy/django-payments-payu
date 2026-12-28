@@ -493,9 +493,13 @@ REQUEST_TIMEOUT = (5, 30)
 
 
 class PayuCardTokenNotDeletedError(PayuApiError):
-    """PayU answered a card token deletion with something other than HTTP 204."""
+    """PayU answered a card token deletion with something other than HTTP 204.
 
-    def __init__(self, message, status_code, body):
+    HTTP 404 (DATA_NOT_FOUND) is raised too: it is PayU's answer for an unknown
+    token, and likely for a token held under another ``ext_customer_id``.
+    """
+
+    def __init__(self, message, status_code=None, body=""):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
@@ -1013,6 +1017,7 @@ class PayuProvider(BasicProvider):
         matched. A client_credentials token gets HTTP 403
         INVALID_AUTH_FOR_THIS_ORDER for every token. The same card saved again
         gets the same token back, so delete it only once nothing uses it.
+        Returns True on success.
         """
         access_token = self.get_access_token(
             self.pos_id,
@@ -1038,6 +1043,7 @@ class PayuProvider(BasicProvider):
                 status_code=response.status_code,
                 body=response.text,
             )
+        return True
 
     def _redirect_for_existing_order(self, payment, auto_renew):
         """Resolve a create_order call for a payment that already has a PayU order.
