@@ -2,8 +2,12 @@
 
 History
 -------
-unreleased
-**********
+3.0.0 (2026-12-28)
+******************
+* Every outbound request to PayU and to the Apple Pay merchant validation
+  passes a timeout (``REQUEST_TIMEOUT``: 5 s connect, 30 s read), so an
+  endpoint that never answers no longer holds the calling process. The Apple
+  Pay merchant validation no longer follows redirects.
 * ``process_notification`` applies a FINALIZED refund notification once per
   ``refundId``. PayU repeats a notification until it gets ``ok``, and every
   repeat subtracted the refund from ``captured_amount`` again; the second
