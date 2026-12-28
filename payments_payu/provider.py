@@ -1225,14 +1225,15 @@ class PayuProvider(BasicProvider):
             signature = request.body + key.encode("utf8")
             m.update(signature)
             signature = m.hexdigest()
-            if hmac.compare_digest(incoming_signature, signature):
+            if hmac.compare_digest(
+                incoming_signature.encode("utf8"), signature.encode("utf8")
+            ):
                 data = json.loads(request.body.decode("utf8"))
                 if not self._is_own_order(payment, data):
                     logger.warning(
-                        "Ignoring PayU notification for order %s/%s posted to "
+                        "Ignoring PayU notification for order %s posted to "
                         "payment %s (order %s)",
                         data.get("order", data).get("orderId"),
-                        data.get("order", data).get("extOrderId"),
                         payment.pk,
                         payment.transaction_id,
                     )

@@ -2,6 +2,15 @@
 
 History
 -------
+unreleased
+**********
+* ``process_notification`` applies a signed notification only to the payment
+  of its PayU order: ``orderId`` must match ``transaction_id`` (or, before
+  the order id is stored, ``extOrderId`` must match the payment token). A
+  notification about a different order is answered with HTTP 500 and logged
+  as a warning, and the payment is left unchanged. The signature is compared
+  with ``hmac.compare_digest``.
+
 2.11.0 (2026-12-23)
 *******************
 * ``create_order`` logs an order rejected by PayU's antifraud system
