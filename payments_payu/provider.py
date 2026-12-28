@@ -310,6 +310,19 @@ def add_new_status(payment, new_status):
     payment._change_reason = original_reason
 
 
+def earlier_finalized_refund_ids(payment):
+    """refundIds of FINALIZED refund notifications stored before the current one.
+
+    Call right after add_new_status, which appended the current notification.
+    """
+    statuses = json.loads(payment.extra_data)["statuses"][:-1]
+    return {
+        status["refund"].get("refundId")
+        for status in statuses
+        if "refund" in status and status["refund"]["status"] == "FINALIZED"
+    }
+
+
 def change_status_unless_confirmed(payment, status, message=""):
     """Demote-safely change a payment's status.
 
@@ -1293,12 +1306,16 @@ class PayuProvider(BasicProvider):
                     )
                     return HttpResponse("not ok", status=500)
                 add_new_status(payment, data)
+                refund_ids = earlier_finalized_refund_ids(payment)
                 if "refund" in data:
                     refunded_price = dequantize_price(
                         data["refund"]["amount"],
                         data["refund"]["currencyCode"],
                     )
                     if data["refund"]["status"] == "FINALIZED":
+                        if data["refund"].get("refundId") in refund_ids - {None}:
+                            # PayU retries a notification until it gets "ok".
+                            return HttpResponse("ok", status=200)
                         payment.message += data["refund"]["reasonDescription"]
                         if refunded_price > payment.captured_amount:
                             logger.error(
@@ -1332,6 +1349,11 @@ class PayuProvider(BasicProvider):
                         "NEW": PaymentStatus.WAITING,
                     }
                     status = status_map[data["order"]["status"]]
+                    if refund_ids:
+                        # PayU refunds only completed orders, so an order
+                        # status arriving after a refund is a late or repeated
+                        # one and must not undo the refund.
+                        return HttpResponse("ok", status=200)
                     if (
                         status == PaymentStatus.CONFIRMED
                         and "totalAmount" in data["order"]
